@@ -4,7 +4,7 @@ See every zone on your map at a glance, each one outlined in its own colour.
 
 Vanilla draws zone edges as soft, blocky strips along each cell, and they mostly show up when the zone is selected. This mod gives each zone one clean border in its own colour and a glow that fades inward, so you can read your stockpiles, fields and dumps without clicking on them. It only changes how things look.
 
-[b]Mod version:[/b] 0.1.6
+[b]Mod version:[/b] 0.1.7
 [b]Game versions:[/b] RimWorld 1.6 and 1.7
 [b]Languages:[/b] English, 简体中文 (Simplified Chinese), Русский (Russian)
 

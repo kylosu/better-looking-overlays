@@ -1,1 +1,1 @@
-0.1.6: Zone names now have an On hover choice that names only the zone under the mouse, at any zoom. The zone names checkbox is now a dropdown with Off, Always and On hover, and a saved "on" setting carries over as Always.
+0.1.7: Overlays cost less to draw, and look the same. Area and overlay fills are drawn as merged rectangles instead of one square per cell, so a large home area sends the graphics card far fewer vertices, and a selected zone redraws from its saved outline instead of reading every cell each frame.
