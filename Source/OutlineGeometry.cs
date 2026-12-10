@@ -229,6 +229,46 @@ public static class OutlineGeometry
         }
     }
 
+    // True when AddCellFill would cut one of the cell's corners to an arc: both sides meeting at it are open.
+    public static bool HasRoundedCorner(CellShape shape, int x, int z)
+    {
+        for (int side = 0; side < 4; side++)
+        {
+            int nx = NormalX[side];
+            int nz = NormalZ[side];
+            if (!shape.Inside(x + nx, z + nz) && !shape.Inside(x + nz, z - nx))
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    // A rectangle of whole cells, x0..x1 by z0..z1 inclusive, as one quad. UVs count cells from the rectangle's
+    // corner, which sits on the grid, so a repeating pattern tiles exactly as it does over one quad per cell.
+    public static void AddCellRect(int x0, int z0, int x1, int z1, float y, Vector3 origin,
+        List<Vector3> verts, List<Vector3> uvs, List<int> tris)
+    {
+        Vector3 min = new Vector3(x0, y, z0) - origin;
+        float w = x1 - x0 + 1;
+        float h = z1 - z0 + 1;
+        int start = verts.Count;
+        verts.Add(min);
+        verts.Add(min + new Vector3(0f, 0f, h));
+        verts.Add(min + new Vector3(w, 0f, h));
+        verts.Add(min + new Vector3(w, 0f, 0f));
+        uvs.Add(new Vector3(0f, 0f, 0f));
+        uvs.Add(new Vector3(0f, h, 0f));
+        uvs.Add(new Vector3(w, h, 0f));
+        uvs.Add(new Vector3(w, 0f, 0f));
+        tris.Add(start);
+        tris.Add(start + 1);
+        tris.Add(start + 2);
+        tris.Add(start);
+        tris.Add(start + 2);
+        tris.Add(start + 3);
+    }
+
     // 1 at a convex corner (the next cell along the side is outside), 0 where the edge runs straight on
     // and -1 at a concave corner. d points past the end of the edge.
     private static int CornerKind(CellShape shape, int x, int z, int nx, int nz, int dx, int dz)

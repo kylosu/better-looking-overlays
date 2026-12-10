@@ -48,6 +48,31 @@ public static class FieldEdgeDrawer
         public Mesh fill;
         public bool fillBuilt;
         public int lastUsedFrame;
+        public MaterialSlot fillMaterial;
+        public MaterialSlot patternMaterial;
+        public MaterialSlot lineMaterial;
+    }
+
+    // The last material one draw of an entry used, so a frame that asks for the same one again skips the pool's
+    // request hashing. Entries shared by callers with different colours just fall through to the pool.
+    private struct MaterialSlot
+    {
+        private Texture2D texture;
+        private Color color;
+        private int renderQueue;
+        private Material material;
+
+        public Material Get(Texture2D texture, Color color, int renderQueue)
+        {
+            if (material == null || this.texture != texture || this.color != color || this.renderQueue != renderQueue)
+            {
+                material = MaterialPool.MatFrom(texture, ShaderDatabase.Transparent, color, renderQueue);
+                this.texture = texture;
+                this.color = color;
+                this.renderQueue = renderQueue;
+            }
+            return material;
+        }
     }
 
     private static readonly Dictionary<ShapeKey, Entry> cache = new Dictionary<ShapeKey, Entry>();
@@ -59,7 +84,8 @@ public static class FieldEdgeDrawer
     // Draws the handle's last shape from the cache without touching the cells. False when it cannot (never drawn,
     // the version moved on, the entry was evicted, or the fill is not built yet); the caller then passes the cells to Draw.
     public static bool TryDrawCached(ShapeHandle handle, int version, Color color, float depth, Texture2D texture, float y,
-        int renderQueue, float fillAlpha = 0f, float cornerRadius = 0f, Texture2D patternTexture = null, float patternAlpha = 0f)
+        int renderQueue, float fillAlpha = 0f, float cornerRadius = 0f, Texture2D patternTexture = null, float patternAlpha = 0f,
+        Texture2D fillTexture = null)
     {
         if (handle == null || !handle.valid || handle.version != version)
         {
@@ -73,7 +99,7 @@ public static class FieldEdgeDrawer
             return false;
         }
         entry.lastUsedFrame = Time.frameCount;
-        DrawEntry(entry, handle.minX, handle.minZ, color, texture, y, renderQueue, fillAlpha, null, patternTexture, patternAlpha);
+        DrawEntry(entry, handle.minX, handle.minZ, color, texture, y, renderQueue, fillAlpha, fillTexture, patternTexture, patternAlpha);
         return true;
     }
 
@@ -168,24 +194,25 @@ public static class FieldEdgeDrawer
         {
             Color fillColor = color;
             fillColor.a *= fillAlpha;
-            Material fillMaterial = MaterialPool.MatFrom(fillTexture ?? BaseContent.WhiteTex, ShaderDatabase.Transparent, Quantise(fillColor), renderQueue);
+            Material fillMaterial = entry.fillMaterial.Get(fillTexture ?? BaseContent.WhiteTex, Quantise(fillColor), renderQueue);
             Graphics.DrawMesh(entry.fill, matrix, fillMaterial, 0);
         }
         if (patternTexture != null && entry.fill != null)
         {
             Color patternColor = color;
             patternColor.a = patternAlpha;
-            Material patternMaterial = MaterialPool.MatFrom(patternTexture, ShaderDatabase.Transparent, Quantise(patternColor), renderQueue);
+            Material patternMaterial = entry.patternMaterial.Get(patternTexture, Quantise(patternColor), renderQueue);
             Graphics.DrawMesh(entry.fill, matrix, patternMaterial, 0);
         }
         if (entry.mesh != null)
         {
-            Material material = MaterialPool.MatFrom(texture, ShaderDatabase.Transparent, Quantise(color), renderQueue);
+            Material material = entry.lineMaterial.Get(texture, Quantise(color), renderQueue);
             Graphics.DrawMesh(entry.mesh, matrix, material, 0);
         }
     }
 
-    // One quad per cell, relative to the bounding-box origin like the outline.
+    // Relative to the bounding-box origin like the outline. Cells with a rounded corner get their own cut fill;
+    // the rest are merged into rectangles, so a map-sized home area is a few thousand vertices, not a quad per cell.
     private static Mesh BuildFill(List<IntVec3> cells, Map map, int minX, int minZ, int maxX, int maxZ, float radius)
     {
         listShape.Reset(map, minX, minZ, maxX, maxZ);
@@ -202,14 +229,49 @@ public static class FieldEdgeDrawer
         uvs.Clear();
         tris.Clear();
         Vector3 origin = new Vector3(minX, 0f, minZ);
-        for (int i = 0; i < cells.Count; i++)
+        if (radius > 0f)
         {
-            IntVec3 c = cells[i];
-            if (!c.InBounds(map) || !listShape.TryMarkEmitted(c))
+            for (int z = minZ; z <= maxZ; z++)
             {
-                continue;
+                for (int x = minX; x <= maxX; x++)
+                {
+                    if (listShape.IsUnmerged(x, z) && OutlineGeometry.HasRoundedCorner(listShape, x, z))
+                    {
+                        listShape.MarkMerged(x, z);
+                        OutlineGeometry.AddCellFill(listShape, x, z, 0f, origin, radius, verts, uvs, tris);
+                    }
+                }
             }
-            OutlineGeometry.AddCellFill(listShape, c.x, c.z, 0f, origin, radius, verts, uvs, tris);
+        }
+        // Greedy: the longest run along x, then grown along z while the whole run is free in the next row.
+        for (int z = minZ; z <= maxZ; z++)
+        {
+            for (int x = minX; x <= maxX; x++)
+            {
+                if (!listShape.IsUnmerged(x, z))
+                {
+                    continue;
+                }
+                int x1 = x;
+                while (x1 < maxX && listShape.IsUnmerged(x1 + 1, z))
+                {
+                    x1++;
+                }
+                int z1 = z;
+                while (z1 < maxZ && listShape.IsRunUnmerged(x, x1, z1 + 1))
+                {
+                    z1++;
+                }
+                for (int rz = z; rz <= z1; rz++)
+                {
+                    for (int rx = x; rx <= x1; rx++)
+                    {
+                        listShape.MarkMerged(rx, rz);
+                    }
+                }
+                OutlineGeometry.AddCellRect(x, z, x1, z1, 0f, origin, verts, uvs, tris);
+                x = x1;
+            }
         }
         if (verts.Count == 0)
         {
@@ -353,6 +415,24 @@ public static class FieldEdgeDrawer
                 return false;
             }
             grid[i] = 2;
+            return true;
+        }
+
+        // Fill merging reuses state 2 for "already covered"; x and z are inside the bounding box.
+        public bool IsUnmerged(int x, int z) => grid[(z - originZ) * width + (x - originX)] == 1;
+
+        public void MarkMerged(int x, int z) => grid[(z - originZ) * width + (x - originX)] = 2;
+
+        public bool IsRunUnmerged(int x0, int x1, int z)
+        {
+            int row = (z - originZ) * width - originX;
+            for (int x = x0; x <= x1; x++)
+            {
+                if (grid[row + x] != 1)
+                {
+                    return false;
+                }
+            }
             return true;
         }
 

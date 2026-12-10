@@ -37,16 +37,60 @@ public static class GenDraw_DrawFieldEdges_Patch
             }
             // With the highlight on, the zone's pattern is drawn again in the line's colour, under the line.
             FillPattern pattern = ZonePatterns.SelectedPatternFor(selectedZone);
-            FieldEdgeDrawer.Draw(cells, map, OverlayTextures.SelectedLineColor(selectedZone.color), OverlayTextures.SelectedZoneDepth,
-                OverlayTextures.SelectedLineGlow, AltitudeLayer.Zone.AltitudeFor(2f), SectionLayer_ZoneBorders.RenderQueue + 1,
-                pattern == FillPattern.None ? 0f : ZonePatterns.SelectedAlpha,
-                BetterLookingOverlaysMod.Settings.ZoneCornerRadius,
-                fillTexture: pattern == FillPattern.None ? null : PatternTextures.For(pattern));
+            Color lineColor = OverlayTextures.SelectedLineColor(selectedZone.color);
+            float y = AltitudeLayer.Zone.AltitudeFor(2f);
+            int queue = SectionLayer_ZoneBorders.RenderQueue + 1;
+            float fillAlpha = pattern == FillPattern.None ? 0f : ZonePatterns.SelectedAlpha;
+            float radius = BetterLookingOverlaysMod.Settings.ZoneCornerRadius;
+            Texture2D fillTexture = pattern == FillPattern.None ? null : PatternTextures.For(pattern);
+            // An unchanged zone draws from the cached meshes without hashing its cells every frame.
+            FieldEdgeDrawer.ShapeHandle handle = SelectedZoneShapes.HandleFor(selectedZone, out int version);
+            if (!FieldEdgeDrawer.TryDrawCached(handle, version, lineColor, OverlayTextures.SelectedZoneDepth, OverlayTextures.SelectedLineGlow,
+                    y, queue, fillAlpha, radius, fillTexture: fillTexture))
+            {
+                FieldEdgeDrawer.Draw(cells, map, lineColor, OverlayTextures.SelectedZoneDepth, OverlayTextures.SelectedLineGlow, y, queue,
+                    fillAlpha, radius, handle, version, fillTexture: fillTexture);
+            }
             return false;
         }
 
         OverlayLook.Draw(cells, map, color, renderQueue);
         return false;
+    }
+}
+
+// One shape handle per zone, for the selected-zone draw. The cell patches bump the version on every change; the
+// cell count is checked too, in case another mod edits zone.cells directly.
+public static class SelectedZoneShapes
+{
+    private class State
+    {
+        public readonly FieldEdgeDrawer.ShapeHandle handle = new FieldEdgeDrawer.ShapeHandle();
+        public int version;
+        public int count = -1;
+    }
+
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<Zone, State> states =
+        new System.Runtime.CompilerServices.ConditionalWeakTable<Zone, State>();
+
+    public static FieldEdgeDrawer.ShapeHandle HandleFor(Zone zone, out int version)
+    {
+        State state = states.GetOrCreateValue(zone);
+        if (state.count != zone.cells.Count)
+        {
+            state.count = zone.cells.Count;
+            state.version++;
+        }
+        version = state.version;
+        return state.handle;
+    }
+
+    public static void Invalidate(Zone zone)
+    {
+        if (states.TryGetValue(zone, out State state))
+        {
+            state.version++;
+        }
     }
 }
 
@@ -187,6 +231,7 @@ public static class Zone_AddCell_Patch
     {
         __instance.Map?.mapDrawer.MapMeshDirty(c, MapMeshFlagDefOf.Zone, true, false);
         FloorLabels.Invalidate(__instance);
+        SelectedZoneShapes.Invalidate(__instance);
     }
 }
 
@@ -198,5 +243,6 @@ public static class Zone_RemoveCell_Patch
     {
         __instance.Map?.mapDrawer.MapMeshDirty(c, MapMeshFlagDefOf.Zone, true, false);
         FloorLabels.Invalidate(__instance);
+        SelectedZoneShapes.Invalidate(__instance);
     }
 }

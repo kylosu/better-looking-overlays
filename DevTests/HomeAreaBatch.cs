@@ -10,8 +10,8 @@ using Verse;
 
 namespace BetterLookingOverlays.DevTests;
 
-// A home area over a whole 250x250 map: one outline-and-fill mesh with far more than 65k vertices, so it needs 32-bit indices
-// (the spec's open question, and the fallback if they fail is chunking). Also times the rebuild and the per-frame draw
+// A home area over a whole 250x250 map, whose fill merges into a few rectangles, and a checkerboard one that cannot merge,
+// whose outline passes 65k vertices and so needs 32-bit indices (the spec's open question; the fallback is chunking). Also times the rebuild and the per-frame draw
 // against the spec's budgets, and takes screenshots of the whole-map area and of one that leaves the border cells out.
 public sealed class HomeAreaBatch : Batch
 {
@@ -28,6 +28,7 @@ public sealed class HomeAreaBatch : Batch
     {
         new PlannedCase("homearea.whole-map-renders", Levels.Evidence),
         new PlannedCase("homearea.inset-map-renders", Levels.Evidence),
+        new PlannedCase("homearea.checkerboard-32bit", Levels.Evidence),
         new PlannedCase("perf.home-area-rebuild", Levels.Mechanical),
         new PlannedCase("perf.home-area-draw", Levels.Mechanical),
     };
@@ -57,8 +58,8 @@ public sealed class HomeAreaBatch : Batch
                 .Observe("largestMeshVertices", maxVerts).Observe("uses32BitIndices", wide);
             whole.Step(shots.Count == 1, "the whole-map home area was photographed");
             whole.Step(drawn >= 1, "the mod's drawer drew something for a home area over every cell");
-            whole.Step(maxVerts > 65000, $"the area's mesh is over 65k vertices, so it exercises 32-bit indices (largest {maxVerts})");
-            whole.Step(!wide || maxVerts > 65000, "a mesh over 65k vertices uses 32-bit indices");
+            whole.Step(maxVerts < 1000, $"the fill merged into rectangles instead of a quad per cell (largest mesh {maxVerts} vertices)");
+            whole.Step(!wide || maxVerts > 65000, "only a mesh over 65k vertices uses 32-bit indices");
             whole.Conclude();
 
             // ---- everything but the outermost ring of cells -----------------------------------------------------------
@@ -72,8 +73,23 @@ public sealed class HomeAreaBatch : Batch
                 .Observe("meshesDrawnRecently", drawn).Observe("largestMeshVertices", maxVerts).Observe("uses32BitIndices", wide);
             inset.Step(shots.Count == 1, "the inset home area was photographed");
             inset.Step(drawn >= 1, "the mod's drawer drew the area");
-            inset.Step(maxVerts > 65000 && wide, $"its outline and fill meshes use 32-bit indices (largest {maxVerts}, 32-bit {wide})");
+            inset.Step(maxVerts < 65000 && !wide, $"the merged fill and the outline fit 16-bit indices (largest {maxVerts}, 32-bit {wide})");
             inset.Conclude();
+
+            // ---- a checkerboard: no two cells merge, and the outline passes 65k vertices ----------------------------------
+            foreach (IntVec3 c in map.AllCells) home[c] = ((c.x + c.z) & 1) == 0;
+            OverlayProbe.ClearCache();
+            shots = new List<string>();
+            foreach (var w in OverlayProbe.Shoot(ctx, "home-checkerboard", shots, 20)) yield return w;
+            (maxVerts, wide) = OverlayProbe.LargestMesh();
+            drawn = OverlayProbe.UsedThisFrame(within: 3);
+            var checker = ctx.Begin("homearea.checkerboard-32bit").Evidence("screenshot " + string.Join(", ", shots)) // not translated
+                .Observe("meshesDrawnRecently", drawn).Observe("largestMeshVertices", maxVerts).Observe("uses32BitIndices", wide);
+            checker.Step(shots.Count == 1, "the checkerboard home area was photographed");
+            checker.Step(drawn >= 1, "the mod's drawer drew the area");
+            checker.Step(maxVerts > 65000 && wide, $"a mesh over 65k vertices uses 32-bit indices (largest {maxVerts}, 32-bit {wide})");
+            checker.Conclude();
+            foreach (IntVec3 c in map.AllCells) home[c] = c.x > 0 && c.z > 0 && c.x < map.Size.x - 1 && c.z < map.Size.z - 1;
 
             // ---- timing: rebuild and draw of a map-sized area -----------------------------------------------------------
             var cells = home.ActiveCells.ToList();

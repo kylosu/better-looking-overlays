@@ -2,6 +2,13 @@
 
 <!-- Agent read route: read only the newest relevant release; locate older versions by searching `^## ` headings. -->
 
+## 0.1.7 (unreleased)
+
+### Changed
+
+- Changed area and overlay fills to draw as merged rectangles instead of one square per cell, so a large home area sends the graphics card far fewer vertices for the same picture.
+- Changed the selected zone to redraw from its saved outline until its cells change, instead of reading every cell each frame.
+
 ## 0.1.6 (2026-12-05)
 
 ### Added
